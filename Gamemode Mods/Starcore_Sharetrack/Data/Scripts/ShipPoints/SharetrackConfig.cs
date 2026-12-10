@@ -16,6 +16,7 @@ namespace StarCore.ShareTrack
 
         public bool AllowGridTracking = true;
         public bool AutoTrack = true;
+        public bool TracksVisibleToEnemy = true;
 
         #endregion
 
@@ -42,6 +43,7 @@ namespace StarCore.ShareTrack
             {
                 AllowGridTracking = ini.Get("sharetrack", "allowGridTracking").ToBoolean();
                 AutoTrack = ini.Get("sharetrack", "autoTrack").ToBoolean();
+                TracksVisibleToEnemy = ini.Get("sharetrack", "tracksVisibleToEnemy").ToBoolean();
             }
             catch (Exception ex)
             {
@@ -62,6 +64,9 @@ namespace StarCore.ShareTrack
 
             ini.Set("sharetrack", "autoTrack", AutoTrack);
             ini.SetComment("sharetrack", "autoTrack", "If true, automatically track grids counted as alive.");
+            
+            ini.Set("sharetrack", "tracksVisibleToEnemy", TracksVisibleToEnemy);
+            ini.SetComment("sharetrack", "tracksVisibleToEnemy", "If false, only allied/neutral factions can see eachother's grids tracked.");
 
             TextWriter writer = MyAPIGateway.Utilities.WriteFileInWorldStorage(Filename, typeof(SharetrackConfig));
             writer.Write(ini.ToString());
@@ -73,6 +78,7 @@ namespace StarCore.ShareTrack
         {
             AllowGridTracking = true;
             AutoTrack = true;
+            TracksVisibleToEnemy = true;
         }
 
         private static string ReadFileSafe(string fileName)

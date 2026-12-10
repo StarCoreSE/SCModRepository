@@ -35,8 +35,6 @@ namespace StarCore.ShareTrack
 
         public static ShipTracker.NametagSettings NametagViewState = ShipTracker.NametagSettings.PlayerName;
 
-        private readonly Dictionary<string, int> _bp = new Dictionary<string, int>();
-
         private readonly Dictionary<MyKeys, Action> _keyAndActionPairs = new Dictionary<MyKeys, Action>
         {
             [MyKeys.M] = () =>
@@ -73,16 +71,9 @@ namespace StarCore.ShareTrack
             },
         };
 
+        private StringBuilder _displayStringBuilder = new StringBuilder();
         private readonly List<IMyPlayer> _listPlayers = new List<IMyPlayer>();
-        private readonly Dictionary<string, double> _m = new Dictionary<string, double>();
-        private readonly Dictionary<string, int> _mbp = new Dictionary<string, int>();
-        private readonly Dictionary<string, int> _mobp = new Dictionary<string, int>();
-        private readonly Dictionary<string, int> _obp = new Dictionary<string, int>();
-
-        private readonly Dictionary<string, int> _pbp = new Dictionary<string, int>();
-
-        // todo: remove this and replace with old solution for just combining BP and mass
-        private readonly Dictionary<string, List<string>> _ts = new Dictionary<string, List<string>>();
+        private readonly Dictionary<string, FactionStats> _facStats = new Dictionary<string, FactionStats>();
 
         // Get the sphere model based on the given cap color
 
@@ -163,20 +154,14 @@ namespace StarCore.ShareTrack
             if (IntegretyMessage == null || !MasterSession.I.TextHudApi.Heartbeat)
                 return;
 
-            var tt = new StringBuilder();
+            var tt = new StringBuilder(IntegretyMessage.Message.Length);
 
             // Clear the dictionaries to remove old data
-            _ts.Clear();
-            _m.Clear();
-            _bp.Clear();
-            _mbp.Clear();
-            _pbp.Clear();
-            _obp.Clear();
-            _mobp.Clear();
+            _facStats.Clear();
 
-            MainTrackerUpdate(_ts, _m, _bp, _mbp, _pbp, _obp, _mobp);
+            MainTrackerUpdate(_facStats);
 
-            TeamBpCalc(tt, _ts, _m, _bp, _mbp, _pbp, _obp, _mobp);
+            TeamBpCalc(tt, _facStats);
 
             if (!IntegretyMessage.Message.Equals(tt))
             {
@@ -187,41 +172,32 @@ namespace StarCore.ShareTrack
         }
 
 
-        private void MainTrackerUpdate(Dictionary<string, List<string>> teamShipStrings, Dictionary<string, double> massDict,
-            Dictionary<string, int> battlepointsDict, Dictionary<string, int> miscBattlepointsDict, Dictionary<string, int> powerPointsDict,
-            Dictionary<string, int> offensiveBattlepointsDict, Dictionary<string, int> movementBattlepointsDict)
+        private void MainTrackerUpdate(Dictionary<string, FactionStats> facStats)
         {
             foreach (var shipTracker in TrackingManager.I.TrackedGrids.Values)
             {
+                if (!shipTracker.IsFactionVisible())
+                    continue;
+
                 var factionName = shipTracker.FactionTag.Length > 6 ? shipTracker.FactionTag.Substring(0, 6) : shipTracker.FactionTag;
                 var ownerName = shipTracker.OwnerName;
-                var isFunctional = shipTracker.IsFunctional;
 
-                if (!teamShipStrings.ContainsKey(factionName))
-                {
-                    teamShipStrings.Add(factionName, new List<string>());
-                    massDict[factionName] = 0;
-                    battlepointsDict[factionName] = 0;
-                    miscBattlepointsDict[factionName] = 0;
-                    powerPointsDict[factionName] = 0;
-                    offensiveBattlepointsDict[factionName] = 0;
-                    movementBattlepointsDict[factionName] = 0;
-                }
-
-                if (isFunctional)
-                {
-                    massDict[factionName] += shipTracker.Mass;
-                    battlepointsDict[factionName] += shipTracker.BattlePoints;
-                }
-                else
-                {
+                if (!shipTracker.IsFunctional)
                     continue;
+
+                FactionStats stats;
+                if (!facStats.TryGetValue(factionName, out stats))
+                {
+                    stats = new FactionStats();
+                    facStats.Add(factionName, stats);
                 }
 
-                miscBattlepointsDict[factionName] += shipTracker.RemainingPoints;
-                powerPointsDict[factionName] += shipTracker.PowerPoints;
-                offensiveBattlepointsDict[factionName] += shipTracker.OffensivePoints;
-                movementBattlepointsDict[factionName] += shipTracker.MovementPoints;
+                stats.Mass += shipTracker.Mass;
+                stats.Battlepoints += shipTracker.BattlePoints;
+                stats.MiscBp += shipTracker.RemainingPoints;
+                stats.PowerBp += shipTracker.PowerPoints;
+                stats.OffensiveBp += shipTracker.OffensivePoints;
+                stats.MovementBp += shipTracker.MovementPoints;
 
                 var weaponCount = 0;
                 foreach (var kvp in shipTracker.WeaponCounts)
@@ -232,7 +208,7 @@ namespace StarCore.ShareTrack
                 var powerString = FormatPower(Math.Round(shipTracker.TotalPower, 1));
                 var thrustString = FormatThrust(Math.Round(shipTracker.TotalThrust, 2));
 
-                teamShipStrings[factionName].Add(CreateDisplayString(ownerName, shipTracker, weaponCount, powerString, thrustString));
+                stats.ShipDisplayStrings.Add(CreateGridDisplayString(ownerName, shipTracker, weaponCount, powerString, thrustString));
             }
         }
 
@@ -247,7 +223,7 @@ namespace StarCore.ShareTrack
             return thrustInMega > 1e2 ? $"{Math.Round(thrustInMega / 1e3, 2)}GN" : $"{thrustInMega}MN";
         }
 
-        private string CreateDisplayString(string ownerName, ShipTracker tracker, int wep, string power, string thrust)
+        private string CreateGridDisplayString(string ownerName, ShipTracker tracker, int wep, string power, string thrust)
         {
             var ownerDisplay = ownerName != null
                 ? ownerName.Substring(0, Math.Min(ownerName.Length, 7))
@@ -255,10 +231,7 @@ namespace StarCore.ShareTrack
             var integrityPercent =
                 (int)(tracker.GridIntegrity / tracker.OriginalGridIntegrity *
                       100); // TODO fix this to use hull integrity
-            var shieldPercent = (int)tracker.CurrentShieldPercent;
-            var shieldColor = shieldPercent <= 0
-                ? "red"
-                : $"{255},{255 - tracker.CurrentShieldHeat * 2.5f},{255 - tracker.CurrentShieldHeat * 2.5f}";
+
             var weaponColor = wep == 0 ? "red" : "Orange";
 
             var functionalColor = tracker.IsFunctional ? "white" : "red";
@@ -274,34 +247,55 @@ namespace StarCore.ShareTrack
                 tracker.GeneratorDisplayBlink = 1 - tracker.GeneratorDisplayBlink;
             }
 
-            return
-                $"<color={siegeColor}>{siegeDisplay}<color={functionalColor}>{ownerDisplay,-8}<color={integrityColor}>{integrityPercent,3}%<color={functionalColor}> P:<color=orange>{power,3}<color={functionalColor}> T:<color=orange>{thrust,3}<color={functionalColor}> W:<color={weaponColor}>{wep}<color={functionalColor}> S:<color={shieldColor}>{shieldPercent,3}%<color=white>";
+            _displayStringBuilder
+                .AppendFormat("<color={0}>{1}<color={2}>{3,-8}<color={4}>{5,3}%<color={6}> ", siegeColor, siegeDisplay, functionalColor, ownerDisplay, integrityColor, integrityPercent, functionalColor)
+                .AppendFormat("P:<color=orange>{0,3}<color={1}> ", power, functionalColor)
+                .AppendFormat("T:<color=orange>{0,3}<color={1}> ", thrust, functionalColor)
+                .AppendFormat("W:<color={0}>{1}<color={2}> ", weaponColor, wep, functionalColor);
+
+            if (ShieldApi.IsReady)
+            {
+                int shieldPercent = (int)tracker.CurrentShieldPercent;
+                string shieldColor = shieldPercent <= 0
+                    ? "red"
+                    : $"{255},{255 - tracker.CurrentShieldHeat * 2.5f},{255 - tracker.CurrentShieldHeat * 2.5f}";
+                _displayStringBuilder.AppendFormat("S:<color={0}>{1,3}%<color=white>", shieldColor, shieldPercent);
+            }
+
+            string result = _displayStringBuilder.ToString();
+            _displayStringBuilder.Clear();
+
+            return result;
         }
 
 
-        private static void TeamBpCalc(StringBuilder tt, Dictionary<string, List<string>> trackedShip,
-            Dictionary<string, double> m, Dictionary<string, int> bp, Dictionary<string, int> mbp,
-            Dictionary<string, int> pbp, Dictionary<string, int> obp, Dictionary<string, int> mobp)
+        private static void TeamBpCalc(StringBuilder teamHeader, Dictionary<string, FactionStats> facStats)
         {
-            foreach (var faction in trackedShip.Keys)
+            foreach (var factionKvp in facStats)
             {
-                if (trackedShip[faction] == null || trackedShip[faction].Count == 0) continue;
+                string faction = factionKvp.Key;
+                FactionStats stats = factionKvp.Value;
 
-                var msValue = m[faction] / 1e6;
-                var tbi = 100f / bp[faction];
+                if (stats.ShipDisplayStrings.Count == 0) continue;
 
-                tt.Append("<color=orange>---- ")
+                var massMkg = stats.Mass / 1e6;
+                var totalBpPctScalar = 100f / stats.Battlepoints;
+
+                teamHeader.Append("<color=orange>---- ")
                     .Append(faction)
                     .Append(" : ")
-                    .AppendFormat("{0:0.00}M : {1}bp <color=orange>[", msValue, bp[faction]);
+                    .AppendFormat("{0:0.00}M : {1}bp <color=orange>[", massMkg, stats.Battlepoints);
 
-                tt.AppendFormat("<color=Red>{0}<color=white>%<color=orange>|", (int)(obp[faction] * tbi + 0.5f))
-                    .AppendFormat("<color=Green>{0}<color=white>%<color=orange>|", (int)(pbp[faction] * tbi + 0.5f))
-                    .AppendFormat("<color=DeepSkyBlue>{0}<color=white>%<color=orange>|", (int)(mobp[faction] * tbi + 0.5f))
-                    .AppendFormat("<color=LightGray>{0}<color=white>%<color=orange>]", (int)(mbp[faction] * tbi + 0.5f))
+                teamHeader.AppendFormat("<color=Red>{0}<color=white>%<color=orange>|", (int)(stats.OffensiveBp * totalBpPctScalar + 0.5f))
+                    .AppendFormat("<color=Green>{0}<color=white>%<color=orange>|", (int)(stats.PowerBp * totalBpPctScalar + 0.5f))
+                    .AppendFormat("<color=DeepSkyBlue>{0}<color=white>%<color=orange>|", (int)(stats.MovementBp * totalBpPctScalar + 0.5f))
+                    .AppendFormat("<color=LightGray>{0}<color=white>%<color=orange>]", (int)(stats.MiscBp * totalBpPctScalar + 0.5f))
                     .AppendLine(" ---------");
 
-                foreach (var y in trackedShip[faction]) tt.AppendLine(y);
+                foreach (var gridInfo in stats.ShipDisplayStrings)
+                {
+                    teamHeader.AppendLine(gridInfo);
+                }
             }
         }
 
@@ -478,5 +472,16 @@ namespace StarCore.ShareTrack
         }
 
         #endregion
+
+        private class FactionStats
+        {
+            public List<string> ShipDisplayStrings = new List<string>();
+            public double Mass = 0;
+            public int Battlepoints = 0;
+            public int MiscBp = 0;
+            public int PowerBp = 0;
+            public int OffensiveBp = 0;
+            public int MovementBp = 0;
+        }
     }
 }

@@ -192,11 +192,14 @@ namespace StarCore.ShareTrack.ShipTracking
             if (Grid?.Physics == null) // TODO transfer to a different grid
                 return;
 
-            var shieldController = ShieldApi.GetShieldBlock(Grid);
-            if (shieldController == null)
-                OriginalMaxShieldHealth = -1;
-            if (!ShieldApi.IsFortified(shieldController))
-                OriginalMaxShieldHealth = MaxShieldHealth;
+            if (ShieldApi.IsReady)
+            {
+                var shieldController = ShieldApi.GetShieldBlock(Grid);
+                if (shieldController == null)
+                    OriginalMaxShieldHealth = -1;
+                if (!ShieldApi.IsFortified(shieldController))
+                    OriginalMaxShieldHealth = MaxShieldHealth;
+            }
 
             // TODO: Update pilots
             foreach (var gridStat in _gridStats.Values)
@@ -360,7 +363,7 @@ namespace StarCore.ShareTrack.ShipTracking
                 }
 
                 var visible = !(newOrigin.X > 1 || newOrigin.X < -1 || newOrigin.Y > 1 || newOrigin.Y < -1) &&
-                              angle <= fov && !stealthed;
+                              angle <= fov && !stealthed && IsFactionVisible();
 
                 var distance = Vector3D.Distance(camera.WorldMatrix.Translation, gridPosition);
                 _nametag.Scale = 1 - MathHelper.Clamp(distance / distanceThreshold, 0, 1) +
@@ -389,6 +392,15 @@ namespace StarCore.ShareTrack.ShipTracking
             {
                 Log.Error(ex);
             }
+        }
+
+        public bool IsFactionVisible()
+        {
+            if (MasterSession.Config.TracksVisibleToEnemy || OwnerFaction == null)
+                return true;
+
+            long playerId = MyAPIGateway.Session.Player.IdentityId;
+            return OwnerFaction.IsMember(playerId) || OwnerFaction.IsFriendly(playerId) || OwnerFaction.IsNeutral(playerId);
         }
 
         private double GetAngleBetweenDegree(Vector3D vectorA, Vector3D vectorB)
